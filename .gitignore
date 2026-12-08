@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+backend/.venv/
+
+# Node
+frontend/node_modules/
+
+# Build artifacts
+frontend/dist/
+
+# Local database (auto-seeds on first run)
+*.db
+*.sqlite3
+
+# Secrets / env
+.env
+.env.*
+!.env.example
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
