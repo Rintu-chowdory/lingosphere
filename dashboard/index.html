@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Control Tower</title>
+<style>
+  :root{
+    --bg:#0b0f17; --panel:#121826; --panel-2:#161d2e; --line:#232c40;
+    --txt:#e6ebf5; --muted:#8b98b4; --accent:#5b8cff; --accent-2:#7c5cff;
+    --ok:#2ecc71; --warn:#ffb020; --bad:#ff5d5d; --info:#4aa8ff;
+    --radius:14px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:radial-gradient(1200px 600px at 20% -10%, #16203a 0%, var(--bg) 55%) fixed;
+    color:var(--txt);
+    font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Inter,Arial,sans-serif;
+    font-size:14px; line-height:1.5; -webkit-font-smoothing:antialiased;
+  }
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:1200px;margin:0 auto;padding:22px 18px 60px}
+  header{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:8px}
+  .logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;letter-spacing:.2px}
+  .logo .dot{width:11px;height:11px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent-2));box-shadow:0 0 14px var(--accent)}
+  .spacer{flex:1}
+  .btn{
+    background:var(--panel-2);color:var(--txt);border:1px solid var(--line);
+    padding:8px 12px;border-radius:10px;cursor:pointer;font-size:13px;transition:.15s;
+  }
+  .btn:hover{border-color:var(--accent);color:#fff}
+  .btn.primary{background:linear-gradient(135deg,var(--accent),var(--accent-2));border:none;color:#fff}
+  .muted{color:var(--muted)}
+  .sub{color:var(--muted);font-size:12px}
+
+  /* settings bar */
+  .settings{display:none;gap:10px;flex-wrap:wrap;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin:12px 0}
+  .settings.open{display:flex}
+  input{
+    background:#0d1320;border:1px solid var(--line);color:var(--txt);
+    padding:8px 10px;border-radius:9px;font-size:13px;min-width:200px;outline:none;
+  }
+  input:focus{border-color:var(--accent)}
+
+  .grid{display:grid;gap:14px}
+  .kpis{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin:18px 0}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px}
+  .kpi .n{font-size:26px;font-weight:700;letter-spacing:.3px}
+  .kpi .l{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.6px;margin-top:2px}
+
+  section{margin-top:26px}
+  .sec-head{display:flex;align-items:baseline;gap:10px;margin-bottom:12px}
+  .sec-head h2{font-size:15px;margin:0;letter-spacing:.3px}
+  .cols{display:grid;gap:14px;grid-template-columns:1.4fr 1fr}
+  @media(max-width:880px){.cols{grid-template-columns:1fr}}
+
+  .repo-list{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+  .repo{background:var(--panel-2);border:1px solid var(--line);border-radius:12px;padding:14px;transition:.15s;cursor:pointer}
+  .repo:hover{border-color:var(--accent);transform:translateY(-1px)}
+  .repo .top{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+  .repo .name{font-weight:600;word-break:break-all}
+  .badge{font-size:10px;padding:2px 7px;border-radius:20px;border:1px solid var(--line);color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+  .badge.pub{border-color:#2a4a2e;color:#5fd38a;background:#12241a}
+  .badge.priv{border-color:#4a3a2a;color:var(--warn);background:#241d12}
+  .repo .desc{color:var(--muted);font-size:12.5px;min-height:34px;margin:2px 0 10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .repo .meta{display:flex;gap:14px;font-size:12px;color:var(--muted);align-items:center;flex-wrap:wrap}
+  .lang{display:inline-flex;align-items:center;gap:6px}
+  .lang i{width:9px;height:9px;border-radius:50%;display:inline-block;background:#888}
+
+  .feed{display:flex;flex-direction:column;gap:2px;max-height:420px;overflow:auto}
+  .ev{display:flex;gap:10px;padding:9px 6px;border-bottom:1px solid rgba(255,255,255,.04)}
+  .ev:last-child{border-bottom:none}
+  .ev .ico{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:var(--panel-2);flex:0 0 auto;font-size:13px}
+  .ev .body{min-width:0}
+  .ev .t{font-size:12.5px;color:var(--muted);word-break:break-word}
+  .ev .t b{color:var(--txt);font-weight:600}
+
+  .svc{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+  .s{background:var(--panel-2);border:1px solid var(--line);border-radius:11px;padding:11px 13px;display:flex;justify-content:space-between;align-items:center;gap:10px}
+  .s .nm{font-size:13px;font-weight:600}
+  .s .st{font-size:11px;color:var(--muted)}
+  .pill{font-size:11px;font-weight:600;padding:4px 9px;border-radius:20px;white-space:nowrap}
+  .pill.ok{background:#12241a;color:#5fd38a;border:1px solid #2a4a2e}
+  .pill.warn{background:#241d12;color:var(--warn);border:1px solid #4a3a2a}
+  .pill.bad{background:#241214;color:var(--bad);border:1px solid #4a2a2e}
+  .pill.info{background:#12202e;color:var(--info);border:1px solid #24384a}
+  .pill.na{background:#1a1f2b;color:var(--muted);border:1px solid var(--line)}
+
+  .runs{display:flex;flex-direction:column;gap:8px}
+  .run{display:flex;align-items:center;gap:10px;background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+  .run .st{width:8px;height:8px;border-radius:50%;flex:0 0 auto}
+  .st.success{background:var(--ok)} .st.failure{background:var(--bad)} .st.running{background:var(--info)} .st.other{background:var(--muted)}
+  .run .msg{flex:1;min-width:0;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .run .when{font-size:11px;color:var(--muted);white-space:nowrap}
+
+  .toast{position:fixed;right:18px;bottom:18px;background:var(--panel-2);border:1px solid var(--line);border-left:3px solid var(--bad);padding:12px 14px;border-radius:10px;max-width:360px;font-size:12.5px;display:none;z-index:50}
+  .toast.show{display:block}
+  .foot{margin-top:40px;text-align:center;color:var(--muted);font-size:11.5px}
+  .loader{display:inline-block;width:13px;height:13px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;vertical-align:-2px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo"><span class="dot"></span> Control Tower</div>
+    <span class="sub" id="whoami"></span>
+    <div class="spacer"></div>
+    <span class="sub" id="rate"></span>
+    <button class="btn" id="refresh">↻ Refresh</button>
+    <button class="btn" id="toggleSettings">⚙ Settings</button>
+  </header>
+
+  <div class="settings" id="settings">
+    <label class="sub">GitHub user
+      <input id="inUser" placeholder="username" />
+    </label>
+    <label class="sub">Personal access token (optional — unlocks private repos & higher limits; stored only in this browser)
+      <input id="inToken" type="password" placeholder="ghp_… (leave empty for public only)" />
+    </label>
+    <button class="btn primary" id="saveSettings">Save &amp; load</button>
+    <button class="btn" id="clearToken">Clear token</button>
+  </div>
+
+  <div class="grid kpis" id="kpis">
+    <div class="card kpi"><div class="n" id="kRepos">–</div><div class="l">Repositories</div></div>
+    <div class="card kpi"><div class="n" id="kStars">–</div><div class="l">Total stars</div></div>
+    <div class="card kpi"><div class="n" id="kForks">–</div><div class="l">Total forks</div></div>
+    <div class="card kpi"><div class="n" id="kIssues">–</div><div class="l">Open issues</div></div>
+    <div class="card kpi"><div class="n" id="kFollowers">–</div><div class="l">Followers</div></div>
+  </div>
+
+  <section>
+    <div class="sec-head"><h2>Repositories</h2><span class="sub" id="repoCount"></span></div>
+    <div class="repo-list" id="repos"></div>
+  </section>
+
+  <section>
+    <div class="cols">
+      <div>
+        <div class="sec-head"><h2>Recent activity</h2><span class="sub" id="evCount"></span></div>
+        <div class="card"><div class="feed" id="feed"></div></div>
+      </div>
+      <div>
+        <div class="sec-head"><h2>CI — recent runs</h2>
+          <select id="repoPick" class="sub" style="background:#0d1320;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:4px 8px"></select>
+        </div>
+        <div class="card"><div class="runs" id="runs"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head"><h2>Service status</h2><span class="sub">live, from official status APIs</span></div>
+    <div class="svc" id="svc"></div>
+  </section>
+
+  <div class="foot">Client-only dashboard · data fetched directly from GitHub &amp; public status APIs · token never leaves your browser</div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+
+const SERVICES = [
+  { name: "GitHub",     url: "https://www.githubstatus.com/api/v2/summary.json" },
+  { name: "Cloudflare", url: "https://www.cloudflarestatus.com/api/v2/summary.json" },
+  { name: "Vercel",     url: "https://www.vercel-status.com/api/v2/summary.json" },
+  { name: "Netlify",    url: "https://www.netlifystatus.com/api/v2/summary.json" },
+  { name: "Render",     url: "https://status.render.com/api/v2/summary.json" },
+  { name: "Fly.io",     url: "https://status.flyio.net/api/v2/summary.json" },
+  { name: "npm",        url: "https://status.npmjs.org/api/v2/summary.json" },
+  { name: "Docker Hub", url: "https://status.docker.com/api/v2/summary.json" },
+  { name: "DigitalOcean", url: "https://status.digitalocean.com/api/v2/summary.json" },
+  { name: "Supabase",   url: "https://status.supabase.com/api/v2/summary.json" },
+  { name: "Stripe",     url: "https://status.stripe.com/api/v2/summary.json" },
+  { name: "OpenAI",     url: "https://status.openai.com/api/v2/summary.json" },
+  { name: "Atlassian",  url: "https://status.atlassian.com/api/v2/summary.json" },
+  { name: "Twilio",     url: "https://status.twilio.com/api/v2/summary.json" },
+];
+
+const LANG_COLORS = {
+  JavaScript:"#f1e05a", TypeScript:"#3178c6", Python:"#3572A5", HTML:"#e34c26",
+  CSS:"#563d7c", Shell:"#89e051", Go:"#00ADD8", Rust:"#dea584", Java:"#b07219",
+  "C++":"#f34b7d", C:"#555555", Ruby:"#701516", PHP:"#4F5D95", Vue:"#41b883",
+  Jupyter:"#DA5B0B", Kotlin:"#A97BFF", Swift:"#F05138", Dart:"#00B4AB",
+};
+
+const state = {
+  user: localStorage.getItem("ct_user") || "Rintu-chowdory",
+  token: localStorage.getItem("ct_token") || "",
+  repos: [],
+  selectedRepo: localStorage.getItem("ct_repo") || "lingosphere",
+};
+
+const $ = (id) => document.getElementById(id);
+
+function toast(msg){
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast._t); toast._t = setTimeout(()=>t.classList.remove("show"), 6000);
+}
+function ghHeaders(){
+  const h = { "Accept": "application/vnd.github+json" };
+  if (state.token) h["Authorization"] = "Bearer " + state.token;
+  return h;
+}
+async function ghFetch(path){
+  const res = await fetch("https://api.github.com" + path, { headers: ghHeaders() });
+  if (!res.ok){
+    let detail = "";
+    try { const j = await res.json(); detail = j.message || ""; } catch {}
+    const err = new Error(`${res.status} ${res.statusText}${detail ? " — " + detail : ""}`);
+    err.status = res.status;
+    throw err;
+  }
+  return {
+    data: await res.json(),
+    rate: {
+      remaining: res.headers.get("x-ratelimit-remaining"),
+      limit: res.headers.get("x-ratelimit-limit"),
+    },
+  };
+}
+function timeAgo(iso){
+  const s = Math.floor((Date.now() - new Date(iso).getTime())/1000);
+  const u = [["y",31536000],["mo",2592000],["d",86400],["h",3600],["m",60],["s",1]];
+  for (const [label, sec] of u){ const v = Math.floor(s/sec); if (v >= 1) return v + label + " ago"; }
+  return "just now";
+}
+function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+async function loadProfileAndRepos(){
+  const { data: profile, rate } = await ghFetch(`/users/${encodeURIComponent(state.user)}`);
+  $("whoami").textContent = `· ${profile.name || profile.login} (@${profile.login})`;
+  $("kFollowers").textContent = profile.followers ?? "–";
+  if (rate.remaining) $("rate").textContent = `API ${rate.remaining}/${rate.limit}`;
+
+  const { data: repos, rate: rate2 } = await ghFetch(
+    `/users/${encodeURIComponent(state.user)}/repos?per_page=100&sort=updated&type=all`
+  );
+  state.repos = repos;
+  renderRepos(repos);
+  renderRepoPicker(repos);
+
+  const stars = repos.reduce((a,r)=>a+(r.stargazers_count||0),0);
+  const forks = repos.reduce((a,r)=>a+(r.forks_count||0),0);
+  const issues = repos.reduce((a,r)=>a+(r.open_issues_count||0),0);
+  $("kRepos").textContent = repos.length;
+  $("kStars").textContent = stars;
+  $("kForks").textContent = forks;
+  $("kIssues").textContent = issues;
+  if (rate2 && rate2.remaining) $("rate").textContent = `API ${rate2.remaining}/${rate2.limit}`;
+
+  if (!state.repos.find(r=>r.name===state.selectedRepo)) {
+    state.selectedRepo = repos[0]?.name || "";
+  }
+  $("repoPick").value = state.selectedRepo;
+}
+
+function renderRepos(repos){
+  const el = $("repos");
+  $("repoCount").textContent = `${repos.length} repos`;
+  el.innerHTML = repos.map(r => {
+    const color = LANG_COLORS[r.language] || "#888";
+    return `<a class="repo" href="${esc(r.html_url)}" target="_blank" rel="noopener" data-repo="${esc(r.name)}">
+      <div class="top">
+        <span class="name">${esc(r.name)}</span>
+        <span class="badge ${r.private ? "priv":"pub"}">${r.private ? "private":"public"}</span>
+      </div>
+      <div class="desc">${esc(r.description || "No description")}</div>
+      <div class="meta">
+        ${r.language ? `<span class="lang"><i style="background:${color}"></i>${esc(r.language)}</span>` : ""}
+        <span>★ ${r.stargazers_count}</span>
+        <span>⑂ ${r.forks_count}</span>
+        <span>◉ ${r.open_issues_count}</span>
+        <span class="spacer"></span>
+        <span>${timeAgo(r.pushed_at)}</span>
+      </div>
+    </a>`;
+  }).join("");
+  el.querySelectorAll(".repo").forEach(node=>{
+    node.addEventListener("click", ()=> selectRepo(node.dataset.repo));
+  });
+}
+
+function renderRepoPicker(repos){
+  $("repoPick").innerHTML = repos.map(r=>`<option value="${esc(r.name)}">${esc(r.name)}</option>`).join("");
+}
+
+async function selectRepo(name){
+  state.selectedRepo = name;
+  localStorage.setItem("ct_repo", name);
+  $("repoPick").value = name;
+  await loadRuns();
+}
+
+async function loadRuns(){
+  const el = $("runs");
+  el.innerHTML = `<div class="sub"><span class="loader"></span> Loading runs…</div>`;
+  try{
+    const { data } = await ghFetch(`/repos/${encodeURIComponent(state.user)}/${encodeURIComponent(state.selectedRepo)}/actions/runs?per_page=5`);
+    const runs = data.workflow_runs || [];
+    if (!runs.length){ el.innerHTML = `<div class="sub">No workflow runs.</div>`; return; }
+    el.innerHTML = runs.map(r=>{
+      let cls = "other";
+      if (r.status !== "completed") cls = "running";
+      else if (r.conclusion === "success") cls = "success";
+      else if (["failure","timed_out","cancelled"].includes(r.conclusion)) cls = "failure";
+      return `<a class="run" href="${esc(r.html_url)}" target="_blank" rel="noopener">
+        <span class="st ${cls}"></span>
+        <span class="msg">${esc(r.name)} · ${esc(r.head_branch || "")}</span>
+        <span class="when">${timeAgo(r.created_at)}</span>
+      </a>`;
+    }).join("");
+  }catch(e){
+    el.innerHTML = `<div class="sub">Couldn't load runs (${esc(e.message)}).</div>`;
+  }
+}
+
+async function loadEvents(){
+  const el = $("feed");
+  el.innerHTML = `<div class="sub"><span class="loader"></span> Loading activity…</div>`;
+  try{
+    const { data } = await ghFetch(`/users/${encodeURIComponent(state.user)}/events/public?per_page=30`);
+    $("evCount").textContent = `${data.length} events`;
+    if (!data.length){ el.innerHTML = `<div class="sub">No public activity.</div>`; return; }
+    el.innerHTML = data.map(ev=>{
+      const { icon, text } = describeEvent(ev);
+      return `<div class="ev">
+        <div class="ico">${icon}</div>
+        <div class="body">
+          <div class="t">${text}</div>
+          <div class="sub">${timeAgo(ev.created_at)}</div>
+        </div>
+      </div>`;
+    }).join("");
+  }catch(e){
+    el.innerHTML = `<div class="sub">Couldn't load activity (${esc(e.message)}).</div>`;
+  }
+}
+
+function describeEvent(ev){
+  const repo = `<b>${esc(ev.repo?.name || "")}</b>`;
+  const p = ev.payload || {};
+  switch(ev.type){
+    case "PushEvent": {
+      const n = p.commits ? p.commits.length : (p.size || 0);
+      const msg = p.commits?.[0]?.message?.split("\n")[0] || "";
+      return { icon:"⬆️", text:`Pushed ${n} commit${n===1?"":"s"} to ${repo}${msg?` — ${esc(msg)}`:""}` };
+    }
+    case "PullRequestEvent": return { icon:"🔀", text:`${cap(p.action)} pull request #${p.number} in ${repo}` };
+    case "IssuesEvent":      return { icon:"🐛", text:`${cap(p.action)} issue #${p.issue?.number} in ${repo}` };
+    case "IssueCommentEvent":return { icon:"💬", text:`Commented on #${p.issue?.number} in ${repo}` };
+    case "CreateEvent":      return { icon:"✨", text:`Created ${esc(p.ref_type)}${p.ref?` <b>${esc(p.ref)}</b>`:""} in ${repo}` };
+    case "DeleteEvent":      return { icon:"🗑️", text:`Deleted ${esc(p.ref_type)} ${esc(p.ref)} in ${repo}` };
+    case "ReleaseEvent":     return { icon:"🚀", text:`Released ${esc(p.release?.tag_name)} in ${repo}` };
+    case "ForkEvent":        return { icon:"⑂", text:`Forked ${repo}` };
+    case "WatchEvent":       return { icon:"⭐", text:`Starred ${repo}` };
+    case "PublicEvent":      return { icon:"🌐", text:`Made ${repo} public` };
+    case "PullRequestReviewEvent": return { icon:"👀", text:`Reviewed PR #${p.pull_request?.number} in ${repo}` };
+    default:                 return { icon:"•", text:`${esc(ev.type.replace("Event",""))} on ${repo}` };
+  }
+}
+const cap = (s)=> s ? s[0].toUpperCase()+s.slice(1) : "";
+
+function statusPill(indicator){
+  switch(indicator){
+    case "none": return ["ok","Operational"];
+    case "minor": return ["warn","Minor"];
+    case "major": return ["bad","Major"];
+    case "critical": return ["bad","Critical"];
+    case "maintenance": return ["info","Maintenance"];
+    default: return ["na","Unknown"];
+  }
+}
+async function loadServices(){
+  const el = $("svc");
+  el.innerHTML = SERVICES.map(s=>`<div class="s" id="svc-${esc(s.name)}">
+      <div><div class="nm">${esc(s.name)}</div><div class="st"><span class="loader"></span></div></div>
+      <span class="pill na">…</span></div>`).join("");
+  await Promise.all(SERVICES.map(async (s)=>{
+    const node = $("svc-" + s.name);
+    try{
+      const res = await fetch(s.url, { cache:"no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const j = await res.json();
+      const [cls,label] = statusPill(j.status?.indicator);
+      const inc = (j.incidents || []).length;
+      node.querySelector(".st").textContent = j.status?.description || "";
+      node.querySelector(".pill").className = "pill " + cls;
+      node.querySelector(".pill").textContent = inc ? `${label} (${inc})` : label;
+    }catch(e){
+      node.querySelector(".st").textContent = "unreachable";
+      const p = node.querySelector(".pill"); p.className = "pill na"; p.textContent = "n/a";
+    }
+  }));
+}
+
+async function loadAll(){
+  $("repos").innerHTML = `<div class="sub"><span class="loader"></span> Loading repositories…</div>`;
+  try{
+    await loadProfileAndRepos();
+  }catch(e){
+    toast(`GitHub: ${e.message}${e.status===403 ? " (rate limited — add a token in Settings)" : ""}`);
+    $("repos").innerHTML = `<div class="sub">Failed: ${esc(e.message)}</div>`;
+  }
+  loadEvents();
+  loadRuns();
+}
+async function refresh(){ await loadAll(); await loadServices(); }
+
+// ---- wiring ----
+$("toggleSettings").addEventListener("click", ()=> $("settings").classList.toggle("open"));
+$("refresh").addEventListener("click", refresh);
+$("saveSettings").addEventListener("click", async ()=>{
+  state.user = $("inUser").value.trim() || state.user;
+  state.token = $("inToken").value.trim();
+  localStorage.setItem("ct_user", state.user);
+  localStorage.setItem("ct_token", state.token);
+  $("settings").classList.remove("open");
+  await refresh();
+});
+$("clearToken").addEventListener("click", async ()=>{
+  state.token = ""; localStorage.removeItem("ct_token"); $("inToken").value = "";
+  await refresh();
+});
+$("repoPick").addEventListener("change", (e)=> selectRepo(e.target.value));
+
+async function boot(){
+  $("inUser").value = state.user;
+  if (state.token) $("inToken").value = state.token;
+  await refresh();
+  setInterval(()=> loadServices(), 120000);
+  setInterval(()=> loadAll(), 300000);
+}
+boot();
+</script>
+</body>
+</html>
