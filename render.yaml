@@ -1,0 +1,21 @@
+# Render blueprint — deploys LingoSphere as a single Docker web service.
+# Usage: Render dashboard -> New -> Blueprint -> pick this repo.
+services:
+  - type: web
+    name: lingosphere
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: LINGO_SECRET
+        generateValue: true
+      - key: LINGO_DB
+        value: /app/data/lingo.db
+    # Free tier has an ephemeral filesystem (data resets on deploy).
+    # For persistence, add a disk:
+    # disk:
+    #   name: lingo-data
+    #   mountPath: /app/data
+    #   sizeGB: 1
