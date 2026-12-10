@@ -1,76 +1,126 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
-import { AchievementPopup, ProgressBar, Spinner, EmptyState } from "../components/ui";
-import { createRecognizer, recognitionSupported, similarity, speak, stopSpeaking } from "../speech";
-
-const KIND_META = {
-  vocab: { label: "Vocabulary", icon: "🔤", color: "#8b5cf6" },
-  grammar: { label: "Grammar", icon: "✍️", color: "#0ea5e9" },
-  listening: { label: "Listening", icon: "🎧", color: "#f59e0b" },
-  shadowing: { label: "Speaking", icon: "🎤", color: "#10b981" },
-};
+import { AchievementPopup, EmptyState, ProgressBar, Skeleton } from "../components/ui";
+import { ModuleSwitch } from "../components/modules";
+import { useToast } from "../components/Toast";
+import { useAuth } from "../store";
+import { skillMeta } from "../components/ui";
+import { stopSpeaking } from "../speech";
 
 export default function Lesson() {
   const { lessonId } = useParams();
   const navigate = useNavigate();
+  const toast = useToast();
+  const { refreshReview, setUser } = useAuth();
+
   const [lesson, setLesson] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [idx, setIdx] = useState(0);
-  const [done, setDone] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [index, setIndex] = useState(0);
+  const [correctCount, setCorrectCount] = useState(0);
+  const [xpEarned, setXpEarned] = useState(0);
+  const [answered, setAnswered] = useState(0);
   const [finish, setFinish] = useState(null);
   const [awarded, setAwarded] = useState([]);
   const [showPopup, setShowPopup] = useState(false);
-  const correctRef = useRef(0);
+  const [busy, setBusy] = useState(false);
+  const stageRef = useRef(null);
 
   useEffect(() => {
-    // Reset all player state whenever the lesson changes.
+    let active = true;
     setLesson(null);
     setLoading(true);
-    setIdx(0);
-    setDone(false);
+    setLoadError("");
+    setIndex(0);
+    setCorrectCount(0);
+    setXpEarned(0);
+    setAnswered(0);
     setFinish(null);
     setAwarded([]);
     setShowPopup(false);
-    correctRef.current = 0;
-    api.lesson(lessonId).then(setLesson).catch(() => {}).finally(() => setLoading(false));
-    return () => stopSpeaking();
+
+    api
+      .lesson(lessonId)
+      .then((data) => {
+        if (active) setLesson(data);
+      })
+      .catch((error) => {
+        if (active) setLoadError(error.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+      stopSpeaking();
+    };
   }, [lessonId]);
 
-  if (loading) return <Spinner />;
-  if (!lesson) return <EmptyState title="Lesson not found" />;
+  const items = lesson?.items || [];
+  const item = items[index];
+  const locale = lesson?.course?.language?.tts_locale || "en-US";
 
-  const locale = lesson.course?.language?.tts_locale || "en-US";
-  const items = lesson.items || [];
-  const item = items[idx];
+  const answerItem = useCallback(
+    async (payload) => {
+      if (!item) return null;
+      const result = await api.attempt({ item_id: item.id, ...payload });
+      setAnswered((value) => value + 1);
+      if (result.correct) setCorrectCount((value) => value + 1);
+      setXpEarned((value) => value + (result.xp_gained || 0));
+      if (result.total_xp != null) setUser((current) => (current ? { ...current, xp: result.total_xp, streak: result.streak ?? current.streak } : current));
+      if (result.new_achievements?.length) setAwarded((current) => [...current, ...result.new_achievements]);
+      refreshReview();
+      return result;
+    },
+    [item, refreshReview, setUser]
+  );
 
-  async function handleResult(correct) {
-    if (correct) correctRef.current += 1;
+  const finishLesson = useCallback(async () => {
+    setBusy(true);
+    const score = Math.round((correctCount / Math.max(1, items.length)) * 100);
     try {
-      const res = await api.attempt({ item_id: item.id, user_answer: "", correct, score: 0 });
-      if (res?.new_achievements?.length) setAwarded((a) => [...a, ...res.new_achievements]);
-    } catch { /* ignore attempt errors, keep flow */ }
-    if (idx + 1 < items.length) {
-      setIdx(idx + 1);
-    } else {
-      await finishLesson();
-    }
-  }
-
-  async function finishLesson() {
-    const score = Math.round((correctRef.current / Math.max(1, items.length)) * 100);
-    try {
-      const res = await api.completeLesson(lesson.id, score);
-      if (res?.new_achievements?.length) setAwarded((a) => [...a, ...res.new_achievements]);
-      setFinish(res);
-    } catch {
+      const result = await api.completeLesson(lesson.id, score);
+      if (result.new_achievements?.length) setAwarded((current) => [...current, ...result.new_achievements]);
+      setXpEarned((value) => value + (result.xp_gained || 0));
+      if (result.total_xp != null) setUser((current) => (current ? { ...current, xp: result.total_xp } : current));
+      setFinish(result);
+    } catch (error) {
+      toast.push(error.message, "error");
       setFinish({ score, xp_gained: 0, next_lesson_id: null });
+    } finally {
+      setBusy(false);
+      setShowPopup(true);
+      stageRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }
-    setDone(true);
-    setShowPopup(true);
-  }
+  }, [correctCount, items.length, lesson, setUser, toast]);
 
+  const goNext = useCallback(() => {
+    stopSpeaking();
+    if (index + 1 < items.length) {
+      setIndex((value) => value + 1);
+      stageRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else {
+      finishLesson();
+    }
+  }, [finishLesson, index, items.length]);
+
+  if (loading) {
+    return (
+      <div className="lesson-page">
+        <Skeleton lines={2} height={18} />
+        <div className="panel" style={{ marginTop: 16 }}>
+          <Skeleton lines={5} height={16} />
+        </div>
+      </div>
+    );
+  }
+  if (loadError) return <EmptyState icon="⚠️" title="Could not load this lesson" hint={loadError} />;
+  if (!lesson) return <EmptyState title="Lesson not found" />;
   if (!items.length) return <EmptyState icon="📭" title="This lesson has no activities yet" />;
+
+  const progress = (answered / items.length) * 100;
 
   return (
     <div className="lesson-page">
@@ -78,21 +128,40 @@ export default function Lesson() {
         <button className="ghost-btn small" onClick={() => navigate(`/courses/${lesson.course_id}`)}>← Exit</button>
         <div className="lesson-title-block">
           <strong>{lesson.title}</strong>
-          <span className="muted small">{lesson.course?.language?.flag} {lesson.course?.title}</span>
+          <span className="muted small">
+            {lesson.course?.language?.flag} {lesson.course?.title} · {skillMeta(lesson.skill).label}
+          </span>
         </div>
-        {!done ? <span className="muted small">{idx + 1}/{items.length}</span> : <span />}
+        <div className="row gap10 small">
+          {answered ? <span className="pill ok">+{xpEarned} XP</span> : null}
+          <span className="muted">{Math.min(index + 1, items.length)}/{items.length}</span>
+        </div>
       </div>
 
-      {!done ? (
+      {!finish ? (
         <>
-          <ProgressBar value={(idx / items.length) * 100} color={KIND_META[item.kind]?.color || "#6366f1"} height={6} />
-          <div className="lesson-stage">
-            <ModuleSwitch key={item.id} item={item} locale={locale} onResult={handleResult} />
+          <ProgressBar value={progress} color={skillMeta(item.kind).color} height={6} label="Lesson progress" />
+          <div className="lesson-stage" ref={stageRef}>
+            <ModuleSwitch key={item.id} item={item} locale={locale} onAnswer={answerItem} onContinue={goNext} />
           </div>
         </>
       ) : (
-        <Summary finish={finish} lesson={lesson} correct={correctRef.current} total={items.length} onClosePopup={() => setShowPopup(false)}
-                 onNext={() => { stopSpeaking(); if (finish?.next_lesson_id) navigate(`/lessons/${finish.next_lesson_id}`); else navigate(`/courses/${lesson.course_id}`); }} />
+        <div className="lesson-stage" ref={stageRef}>
+          <Summary
+            finish={finish}
+            lesson={lesson}
+            correct={correctCount}
+            total={items.length}
+            xpEarned={xpEarned}
+            busy={busy}
+            onReview={() => navigate("/review")}
+            onNext={() => {
+              stopSpeaking();
+              if (finish?.next_lesson_id) navigate(`/lessons/${finish.next_lesson_id}`);
+              else navigate(`/courses/${lesson.course_id}`);
+            }}
+          />
+        </div>
       )}
 
       {showPopup ? <AchievementPopup achievements={awarded} onClose={() => setShowPopup(false)} /> : null}
@@ -100,271 +169,27 @@ export default function Lesson() {
   );
 }
 
-function ModuleSwitch({ item, locale, onResult }) {
-  const meta = KIND_META[item.kind] || { label: item.kind, icon: "•", color: "#6366f1" };
-  return (
-    <div className="module-card">
-      <div className="module-head">
-        <span className="module-badge" style={{ background: meta.color }}>{meta.icon} {meta.label}</span>
-        <span className="muted small">+{item.points} XP</span>
-      </div>
-      {item.kind === "vocab" && <VocabModule item={item} locale={locale} onResult={onResult} />}
-      {item.kind === "grammar" && <GrammarModule item={item} onResult={onResult} />}
-      {item.kind === "listening" && <ListeningModule item={item} locale={locale} onResult={onResult} />}
-      {item.kind === "shadowing" && <ShadowingModule item={item} locale={locale} onResult={onResult} />}
-    </div>
-  );
-}
-
-// ---------------- Vocabulary (flashcard) ----------------
-function VocabModule({ item, locale, onResult }) {
-  const p = item.payload || {};
-  const [revealed, setRevealed] = useState(false);
-  return (
-    <div className="vocab">
-      <div className="flashcard" onClick={() => setRevealed(true)}>
-        <div className="fc-word">{p.word || item.prompt}</div>
-        {p.reading ? <div className="fc-reading">{p.reading}</div> : null}
-        {p.romaji ? <div className="fc-romaji">{p.romaji}</div> : null}
-        <button className="ghost-btn small" onClick={(e) => { e.stopPropagation(); speak(p.word || item.prompt, locale); }}>
-          🔊 Hear it
-        </button>
-      </div>
-      {!revealed ? (
-        <button className="primary-btn" onClick={() => setRevealed(true)}>Show meaning</button>
-      ) : (
-        <div className="fc-back">
-          <div className="fc-meaning">{p.meaning || item.answer}</div>
-          {p.pos ? <span className="pill">{p.pos}</span> : null}
-          {p.example ? (
-            <div className="example">
-              <div className="row between">
-                <strong>{p.example}</strong>
-                <button className="icon-btn" onClick={() => speak(p.example, locale)}>🔊</button>
-              </div>
-              <p className="muted small">{p.example_translation}</p>
-            </div>
-          ) : null}
-          <div className="row gap10" style={{ marginTop: 12 }}>
-            <button className="ghost-btn grow" onClick={() => onResult(false)}>🔁 Review again</button>
-            <button className="primary-btn grow" onClick={() => onResult(true)}>✓ I knew it</button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ---------------- Grammar (multiple choice) ----------------
-function GrammarModule({ item, onResult }) {
-  const p = item.payload || {};
-  const options = p.options || [];
-  const [choice, setChoice] = useState(null);
-  const [checked, setChecked] = useState(false);
-  const correct = checked && choice === p.correct_index;
-  return (
-    <div className="quiz">
-      <h3 className="quiz-q">{p.question || item.prompt}</h3>
-      {p.sentence ? (
-        <div className="sentence-box">
-          <div>{p.sentence}</div>
-          {p.translation ? <div className="muted small">{p.translation}</div> : null}
-        </div>
-      ) : null}
-      <div className="options">
-        {options.map((opt, i) => {
-          let cls = "option";
-          if (checked) {
-            if (i === p.correct_index) cls += " correct";
-            else if (i === choice) cls += " wrong";
-          } else if (i === choice) cls += " selected";
-          return (
-            <button key={i} className={cls} disabled={checked} onClick={() => setChoice(i)}>
-              <span className="opt-key">{String.fromCharCode(65 + i)}</span>{opt}
-            </button>
-          );
-        })}
-      </div>
-      {checked ? <Feedback correct={correct} text={item.explanation} /> : null}
-      {!checked ? (
-        <button className="primary-btn full" disabled={choice === null} onClick={() => setChecked(true)}>Check</button>
-      ) : (
-        <button className="primary-btn full" onClick={() => onResult(correct)}>Continue →</button>
-      )}
-    </div>
-  );
-}
-
-// ---------------- Listening ----------------
-function ListeningModule({ item, locale, onResult }) {
-  const p = item.payload || {};
-  const options = p.options || [];
-  const [choice, setChoice] = useState(null);
-  const [checked, setChecked] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const correct = checked && choice === p.correct_index;
-
-  useEffect(() => {
-    const t = setInterval(() => setProgress((v) => Math.min(100, v + 3)), 90);
-    return () => clearInterval(t);
-  }, []);
-
-  function play(rate = 1) {
-    setProgress(0);
-    speak(p.audio_text || p.transcript, locale, rate);
-  }
-
-  return (
-    <div className="quiz">
-      <h3 className="quiz-q">🎧 Listen and choose the correct meaning</h3>
-      <div className="audio-player">
-        <button className="play-btn" onClick={() => play(1)}>▶ Play</button>
-        <button className="ghost-btn small" onClick={() => play(0.7)}>🐢 Slow</button>
-        <div className="audio-wave">
-          {Array.from({ length: 28 }).map((_, i) => (
-            <span key={i} className={`wave-bar${progress > (i / 28) * 100 ? " active" : ""}`} style={{ height: `${20 + (i % 5) * 12}%` }} />
-          ))}
-        </div>
-      </div>
-      <div className="options">
-        {options.map((opt, i) => {
-          let cls = "option";
-          if (checked) {
-            if (i === p.correct_index) cls += " correct";
-            else if (i === choice) cls += " wrong";
-          } else if (i === choice) cls += " selected";
-          return (
-            <button key={i} className={cls} disabled={checked} onClick={() => setChoice(i)}>
-              <span className="opt-key">{String.fromCharCode(65 + i)}</span>{opt}
-            </button>
-          );
-        })}
-      </div>
-      {checked ? (
-        <div className="reveal-box">
-          <div className="row between">
-            <strong>{p.transcript}</strong>
-            <button className="icon-btn" onClick={() => speak(p.audio_text || p.transcript, locale)}>🔊</button>
-          </div>
-          {p.reading ? <div className="muted small">{p.reading}</div> : null}
-          <p className="muted">{p.translation}</p>
-        </div>
-      ) : null}
-      {!checked ? (
-        <button className="primary-btn full" disabled={choice === null} onClick={() => setChecked(true)}>Check</button>
-      ) : (
-        <button className="primary-btn full" onClick={() => onResult(correct)}>Continue →</button>
-      )}
-    </div>
-  );
-}
-
-// ---------------- Shadowing ----------------
-function ShadowingModule({ item, locale, onResult }) {
-  const p = item.payload || {};
-  const [recognizing, setRecognizing] = useState(false);
-  const [heard, setHeard] = useState("");
-  const [score, setScore] = useState(null);
-  const [showTranslation, setShowTranslation] = useState(false);
-  const recRef = useRef(null);
-  const supported = recognitionSupported();
-
-  function startRec() {
-    if (!supported) return;
-    const rec = createRecognizer(locale);
-    if (!rec) return;
-    recRef.current = rec;
-    setHeard("");
-    setScore(null);
-    setRecognizing(true);
-    rec.onresult = (e) => {
-      const transcript = e.results[0][0].transcript;
-      setHeard(transcript);
-      setScore(similarity(p.text || item.answer, transcript));
-    };
-    rec.onerror = () => setRecognizing(false);
-    rec.onend = () => setRecognizing(false);
-    rec.start();
-  }
-
-  const correct = score === null ? true : score >= 0.6;
-
-  return (
-    <div className="shadow">
-      <h3 className="quiz-q">🎤 Listen, then repeat aloud</h3>
-      <div className="shadow-target">
-        <div className="shadow-text">{p.text || item.answer}</div>
-        {p.reading ? <div className="muted small">{p.reading}</div> : null}
-        {p.romaji ? <div className="fc-romaji">{p.romaji}</div> : null}
-        <div className="row gap10" style={{ marginTop: 10 }}>
-          <button className="ghost-btn small" onClick={() => speak(p.audio_text || p.text, locale)}>▶ Play</button>
-          <button className="ghost-btn small" onClick={() => speak(p.audio_text || p.text, locale, 0.7)}>🐢 Slow</button>
-          <button className="ghost-btn small" onClick={() => setShowTranslation((s) => !s)}>
-            {showTranslation ? "Hide" : "Show"} meaning
-          </button>
-        </div>
-        {showTranslation ? <p className="muted" style={{ marginTop: 8 }}>{p.translation}</p> : null}
-      </div>
-
-      <div className="shadow-record">
-        {supported ? (
-          <>
-            <button className={`record-btn${recognizing ? " recording" : ""}`} onClick={startRec} disabled={recognizing}>
-              {recognizing ? "● Listening…" : "🎙 Record & compare"}
-            </button>
-            {heard ? (
-              <div className="heard-box">
-                <div className="muted small">We heard:</div>
-                <div>“{heard}”</div>
-                {score !== null ? (
-                  <div className={`score-tag ${correct ? "ok" : "warn"}`}>
-                    Match: {Math.round(score * 100)}% {correct ? "great!" : "try again"}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-          </>
-        ) : (
-          <p className="muted small">Speech recognition isn't available in this browser — repeat aloud, then continue.</p>
-        )}
-      </div>
-
-      {p.tip ? <p className="tip">💡 {p.tip}</p> : null}
-      <button className="primary-btn full" onClick={() => onResult(correct)}>
-        {score === null ? "I practised it →" : "Continue →"}
-      </button>
-    </div>
-  );
-}
-
-function Feedback({ correct, text }) {
-  return (
-    <div className={`feedback ${correct ? "ok" : "no"}`}>
-      <strong>{correct ? "✅ Correct!" : "❌ Not quite"}</strong>
-      {text ? <p>{text}</p> : null}
-    </div>
-  );
-}
-
-function Summary({ finish, lesson, correct, total, onNext, onClosePopup }) {
+function Summary({ finish, lesson, correct, total, xpEarned, busy, onNext, onReview }) {
   const score = finish?.score ?? Math.round((correct / Math.max(1, total)) * 100);
+  const emoji = score >= 80 ? "🌟" : score >= 50 ? "👏" : "💪";
   return (
-    <div className="lesson-stage">
-      <div className="module-card summary">
-        <span className="summary-emoji">{score >= 80 ? "🌟" : score >= 50 ? "👏" : "💪"}</span>
-        <h1>Lesson complete!</h1>
-        <p className="muted">{lesson.title}</p>
-        <div className="summary-stats">
-          <div><span className="sum-val">{score}%</span><span className="muted small">Score</span></div>
-          <div><span className="sum-val">{correct}/{total}</span><span className="muted small">Correct</span></div>
-          <div><span className="sum-val">+{finish?.xp_gained ?? 0}</span><span className="muted small">XP earned</span></div>
-        </div>
-        <div className="row gap10 center-row">
-          <button className="ghost-btn" onClick={onClosePopup}>Close</button>
-          <button className="primary-btn" onClick={onNext}>
-            {finish?.next_lesson_id ? "Next lesson →" : "Back to course"}
-          </button>
-        </div>
+    <div className="module-card summary">
+      <span className="summary-emoji">{emoji}</span>
+      <h1>Lesson complete!</h1>
+      <p className="muted">{lesson.title}</p>
+      <div className="summary-stats">
+        <div><span className="sum-val">{score}%</span><span className="muted small">Score</span></div>
+        <div><span className="sum-val">{correct}/{total}</span><span className="muted small">Correct</span></div>
+        <div><span className="sum-val">+{xpEarned}</span><span className="muted small">XP earned</span></div>
+      </div>
+      {finish?.first_completion === false ? (
+        <p className="muted small">Practice run — replaying a lesson earns a small bonus.</p>
+      ) : null}
+      <div className="row gap10" style={{ marginTop: 16, justifyContent: "center" }}>
+        <button className="ghost-btn" onClick={onReview}>🔁 Review these</button>
+        <button className="primary-btn" onClick={onNext} disabled={busy}>
+          {finish?.next_lesson_id ? "Next lesson →" : "Back to course →"}
+        </button>
       </div>
     </div>
   );

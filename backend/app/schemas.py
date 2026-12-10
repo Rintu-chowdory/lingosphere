@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Any, Optional
+from datetime import date, datetime
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -9,16 +9,16 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 # ---------- Auth ----------
 class RegisterRequest(BaseModel):
     email: EmailStr
-    username: str = Field(min_length=3, max_length=40)
+    username: str = Field(min_length=3, max_length=40, pattern=r"^[A-Za-z0-9_.-]+$")
     password: str = Field(min_length=6, max_length=128)
     display_name: str = Field(default="", max_length=80)
-    native_language: str = "en"
-    avatar: str = "🙂"
+    native_language: str = Field(default="en", max_length=8)
+    avatar: str = Field(default="🙂", max_length=16)
 
 
 class LoginRequest(BaseModel):
-    identifier: str  # email or username
-    password: str
+    identifier: str = Field(min_length=1, max_length=255)  # email or username
+    password: str = Field(min_length=1, max_length=128)
 
 
 class UserOut(BaseModel):
@@ -32,6 +32,7 @@ class UserOut(BaseModel):
     bio: str
     xp: int
     streak: int
+    best_streak: int = 0
     created_at: datetime
 
 
@@ -41,10 +42,14 @@ class AuthResponse(BaseModel):
 
 
 class UpdateProfileRequest(BaseModel):
-    display_name: Optional[str] = Field(default=None, max_length=80)
-    avatar: Optional[str] = Field(default=None, max_length=16)
-    bio: Optional[str] = Field(default=None, max_length=280)
-    native_language: Optional[str] = None
+    display_name: str | None = Field(default=None, max_length=80)
+    avatar: str | None = Field(default=None, max_length=16)
+    bio: str | None = Field(default=None, max_length=280)
+    native_language: str | None = Field(default=None, max_length=8)
+
+
+class DeleteAccountRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
 
 
 # ---------- Catalog ----------
@@ -77,6 +82,7 @@ class CourseSummary(BaseModel):
     lesson_count: int = 0
     completed_lessons: int = 0
     progress_percent: int = 0
+    skills: list[str] = []
 
 
 class ContentItemOut(BaseModel):
@@ -112,12 +118,43 @@ class LessonDetail(LessonSummary):
     items: list[ContentItemOut] = []
 
 
+class CourseDetailOut(BaseModel):
+    course: CourseSummary
+    lessons: list[LessonSummary]
+
+
+class EnrollRequest(BaseModel):
+    language_id: int
+    current_level: str = Field(default="A1", max_length=8)
+    target_level: str = Field(default="B1", max_length=8)
+    daily_goal_minutes: int = Field(default=15, ge=5, le=240)
+
+
+class EnrollmentOut(BaseModel):
+    id: int
+    language: LanguageOut
+    current_level: str
+    target_level: str
+    daily_goal_minutes: int
+
+
 # ---------- Learning ----------
 class AttemptRequest(BaseModel):
     item_id: int
-    user_answer: str = ""
-    correct: bool
-    score: int = 0
+    choice_index: int | None = Field(default=None, ge=0, le=25)
+    text_answer: str | None = Field(default=None, max_length=1000)
+    correct: bool | None = Field(
+        default=None, description="Self-assessment. Only accepted for vocabulary and shadowing activities."
+    )
+    duration_ms: int | None = Field(default=None, ge=0, le=3_600_000)
+
+
+class ReviewState(BaseModel):
+    due_on: date
+    interval_days: int
+    reps: int
+    ease: float
+    mastered: bool
 
 
 class AttemptResult(BaseModel):
@@ -126,7 +163,10 @@ class AttemptResult(BaseModel):
     xp_gained: int
     total_xp: int
     streak: int
-    new_achievements: list["AchievementOut"] = []
+    answer: str = ""
+    explanation: str = ""
+    review: ReviewState | None = None
+    new_achievements: list[AchievementOut] = []
 
 
 class CompleteLessonRequest(BaseModel):
@@ -139,8 +179,30 @@ class CompleteLessonResult(BaseModel):
     score: int
     xp_gained: int
     total_xp: int
-    new_achievements: list["AchievementOut"] = []
-    next_lesson_id: Optional[int] = None
+    first_completion: bool
+    next_lesson_id: int | None = None
+    new_achievements: list[AchievementOut] = []
+
+
+class ReviewItem(BaseModel):
+    item: ContentItemOut
+    lesson: LessonSummary
+    course: CourseSummary
+    due_on: date
+    reps: int
+    mastered: bool
+
+
+class ReviewStats(BaseModel):
+    total: int
+    due: int
+    mastered: int
+    upcoming_week: int
+
+
+class ReviewQueueOut(BaseModel):
+    due: list[ReviewItem]
+    stats: ReviewStats
 
 
 # ---------- Progress ----------
@@ -159,20 +221,32 @@ class CourseProgressOut(BaseModel):
     avg_score: int
 
 
+class WeeklyXp(BaseModel):
+    date: str
+    xp: int
+
+
 class DashboardOut(BaseModel):
     user: UserOut
     level: int
     level_title: str
+    level_progress: int
     xp_to_next: int
     total_xp: int
     streak: int
+    best_streak: int
     lessons_completed: int
     courses_enrolled: int
     accuracy: int
     study_minutes: int
+    today_xp: int
+    today_lessons: int
+    daily_goal_minutes: int
+    daily_goal_xp: int
     skill_stats: list[SkillStat]
     recent_activity: list[dict[str, Any]]
-    weekly_xp: list[dict[str, Any]]
+    weekly_xp: list[WeeklyXp]
+    review: ReviewStats
 
 
 # ---------- Recommendations ----------
@@ -184,11 +258,12 @@ class RecommendedLesson(BaseModel):
 
 
 class RecommendationOut(BaseModel):
-    focus_skill: Optional[str]
+    focus_skill: str | None
     headline: str
     message: str
     recommended: list[RecommendedLesson]
-    suggested_language: Optional[LanguageOut] = None
+    suggested_language: LanguageOut | None = None
+    review_due: int = 0
 
 
 # ---------- Achievements ----------
@@ -201,6 +276,15 @@ class AchievementOut(BaseModel):
     icon: str
     tier: str
     xp_reward: int
+
+
+class AchievementProgressOut(AchievementOut):
+    metric: str | None = None
+    target: int = 0
+    progress: int = 0
+    progress_percent: int = 0
+    earned: bool = False
+    earned_at: datetime | None = None
 
 
 class UserAchievementOut(BaseModel):
@@ -233,14 +317,27 @@ class PostOut(BaseModel):
     likes: int
     created_at: datetime
     author: PostAuthor
+    mine: bool = False
     liked_by_me: bool = False
     comments: list[CommentOut] = []
 
 
+class PostPage(BaseModel):
+    items: list[PostOut]
+    total: int
+    limit: int
+    offset: int
+    has_more: bool
+
+
 class CreatePostRequest(BaseModel):
     content: str = Field(min_length=1, max_length=1000)
-    tag: str = "general"
-    language_code: str = ""
+    tag: Literal["general", "milestone", "tips", "question"] = "general"
+    language_code: str = Field(default="", max_length=8)
+
+
+class UpdatePostRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=1000)
 
 
 class CreateCommentRequest(BaseModel):

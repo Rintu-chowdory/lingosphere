@@ -57,28 +57,76 @@ export default function Register() {
           <h2>Create your account</h2>
           {error ? <div className="alert error">{error}</div> : null}
           <form onSubmit={submit}>
-            <label>Email</label>
-            <input type="email" value={form.email} onChange={(e) => set("email", e.target.value)} placeholder="you@example.com" required />
+            <label htmlFor="email">Email</label>
+            <input
+              id="email"
+              name="email"
+              type="email"
+              value={form.email}
+              onChange={(e) => set("email", e.target.value)}
+              placeholder="you@example.com"
+              autoComplete="email"
+              required
+            />
             <div className="grid2">
               <div>
-                <label>Username</label>
-                <input value={form.username} onChange={(e) => set("username", e.target.value)} placeholder="hanako" minLength={3} required />
+                <label htmlFor="username">Username</label>
+                <input
+                  id="username"
+                  name="username"
+                  type="text"
+                  value={form.username}
+                  onChange={(e) => set("username", e.target.value)}
+                  placeholder="hanako"
+                  autoComplete="username"
+                  minLength={3}
+                  maxLength={40}
+                  required
+                />
               </div>
               <div>
-                <label>Display name</label>
-                <input value={form.display_name} onChange={(e) => set("display_name", e.target.value)} placeholder="Hanako" />
+                <label htmlFor="display_name">Display name</label>
+                <input
+                  id="display_name"
+                  name="display_name"
+                  type="text"
+                  value={form.display_name}
+                  onChange={(e) => set("display_name", e.target.value)}
+                  placeholder="Hanako"
+                  maxLength={80}
+                />
               </div>
             </div>
-            <label>Password</label>
-            <input type="password" value={form.password} onChange={(e) => set("password", e.target.value)} placeholder="At least 6 characters" minLength={6} required />
-            <label>I speak (native language)</label>
-            <select value={form.native_language} onChange={(e) => set("native_language", e.target.value)}>
+            <label htmlFor="password">Password</label>
+            <input
+              id="password"
+              name="password"
+              type="password"
+              value={form.password}
+              onChange={(e) => set("password", e.target.value)}
+              placeholder="At least 8 characters"
+              autoComplete="new-password"
+              minLength={6}
+              required
+            />
+            <p className="muted small" style={{ marginTop: 4 }}>Use at least 8 characters, including a letter.</p>
+            <label htmlFor="native_language">I speak (native language)</label>
+            <select id="native_language" value={form.native_language} onChange={(e) => set("native_language", e.target.value)}>
               {languages.map((l) => <option key={l.code} value={l.code}>{l.flag} {l.name} — {l.native_name}</option>)}
             </select>
             <label>Pick an avatar</label>
             <div className="avatar-picker">
               {AVATARS.map((a) => (
-                <button key={a} type="button" className={`avatar-opt${form.avatar === a ? " selected" : ""}`} onClick={() => set("avatar", a)}>{a}</button>
+                <button
+                  key={a}
+                  type="button"
+                  className={`avatar-opt${form.avatar === a ? " selected" : ""}`}
+                  onClick={() => set("avatar", a)}
+                  aria-label={`Choose avatar ${a}`}
+                  aria-pressed={form.avatar === a}
+                >
+                  {a}
+                </button>
               ))}
             </div>
             <button className="primary-btn full" type="submit" disabled={busy}>{busy ? "Creating…" : "Create account"}</button>

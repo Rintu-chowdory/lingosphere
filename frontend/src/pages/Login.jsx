@@ -60,10 +60,28 @@ export default function Login() {
           <p className="muted">Continue your learning journey.</p>
           {error ? <div className="alert error">{error}</div> : null}
           <form onSubmit={submit}>
-            <label>Email or username</label>
-            <input value={identifier} onChange={(e) => setIdentifier(e.target.value)} placeholder="you@example.com" autoComplete="username" required />
-            <label>Password</label>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" autoComplete="current-password" required />
+            <label htmlFor="identifier">Email or username</label>
+            <input
+              id="identifier"
+              name="identifier"
+              type="text"
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              placeholder="you@example.com"
+              autoComplete="username"
+              required
+            />
+            <label htmlFor="password">Password</label>
+            <input
+              id="password"
+              name="password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              autoComplete="current-password"
+              required
+            />
             <button className="primary-btn full" type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
           </form>
           <button className="ghost-btn full" onClick={useDemo} type="button">Use demo account</button>

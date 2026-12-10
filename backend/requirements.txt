@@ -1,5 +1,7 @@
-fastapi
-uvicorn[standard]
-sqlalchemy
-pyjwt
-email-validator
+# Runtime dependencies, pinned for reproducible builds.
+fastapi==0.167.0
+uvicorn[standard]==0.56.0
+SQLAlchemy==2.1.10
+pydantic==2.14.4
+PyJWT==2.15.1
+email-validator==2.4.0

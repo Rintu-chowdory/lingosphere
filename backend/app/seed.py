@@ -5,7 +5,8 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
 
-from . import models
+from . import models, services
+from .config import get_settings
 from .database import SessionLocal
 from .security import hash_password
 
@@ -362,6 +363,10 @@ ACHIEVEMENTS = [
     dict(code="social_starter", title="Say Hello", description="Share your first community post.", icon="💬", tier="bronze", xp_reward=40, criteria={"metric": "posts", "target": 1}),
     dict(code="helper", title="Community Helper", description="Leave 5 comments to help others.", icon="🤝", tier="silver", xp_reward=120, criteria={"metric": "comments", "target": 5}),
     dict(code="polyglot", title="Polyglot", description="Start learning 2 different languages.", icon="🌍", tier="gold", xp_reward=300, criteria={"metric": "languages", "target": 2}),
+    dict(code="reviewer_25", title="Reviewer", description="Review 25 activities with spaced repetition.", icon="🔁", tier="bronze", xp_reward=90, criteria={"metric": "reviews", "target": 25}),
+    dict(code="memory_keeper", title="Memory Keeper", description="Master 10 activities through review.", icon="🗝️", tier="silver", xp_reward=180, criteria={"metric": "mastered_items", "target": 10}),
+    dict(code="listener_ace", title="Sharp Ear", description="Answer 10 listening questions correctly.", icon="🎧", tier="bronze", xp_reward=90, criteria={"metric": "correct_listening", "target": 10}),
+    dict(code="streak_30", title="Habit Formed", description="Keep a 30-day learning streak.", icon="🗓️", tier="gold", xp_reward=400, criteria={"metric": "streak", "target": 30}),
 ]
 
 DEMO_USERS = [
@@ -395,66 +400,74 @@ DEMO_POSTS = [
 # Seeding
 # ---------------------------------------------------------------------------
 
-def run_seed():
+def run_seed() -> None:
+    """Idempotent seeding.
+
+    Content is inserted once. Achievements are upserted by code on every start,
+    so new achievements reach databases that already exist. Demo data is only
+    created when ``LINGO_SEED_DEMO`` is enabled and no demo user is present.
+    """
+    settings = get_settings()
     db = SessionLocal()
     try:
-        already = db.execute(select(func.count()).select_from(models.Language)).scalar_one()
-        if already:
-            return
-        _seed(db)
+        _seed_content(db)
+        _seed_achievements(db)
+        if settings.seed_demo:
+            _seed_demo(db)
         db.commit()
     finally:
         db.close()
 
 
-def _seed(db):
-    # Languages
+def _seed_content(db) -> None:
+    if db.execute(select(func.count()).select_from(models.Language)).scalar_one():
+        return
+
     lang_by_code: dict[str, models.Language] = {}
-    for i, data in enumerate(LANGUAGES):
+    for data in LANGUAGES:
         lang = models.Language(**data)
         db.add(lang)
         lang_by_code[data["code"]] = lang
     db.flush()
 
-    # Courses
     course_defs: dict[str, list[dict]] = {"ja": japanese_courses()}
     for code, courses in OTHER_LANGUAGE_COURSES.items():
         course_defs[code] = courses
 
     for code, courses in course_defs.items():
         lang = lang_by_code[code]
-        for c in courses:
+        for course_data in courses:
             course = models.Course(
                 language_id=lang.id,
-                code=c["code"],
-                level=c["level"],
-                title=c["title"],
-                subtitle=c["subtitle"],
-                description=c.get("description", ""),
-                emoji=c["emoji"],
-                color=c["color"],
-                order_index=c["order_index"],
+                code=course_data["code"],
+                level=course_data["level"],
+                title=course_data["title"],
+                subtitle=course_data["subtitle"],
+                description=course_data.get("description", ""),
+                emoji=course_data["emoji"],
+                color=course_data["color"],
+                order_index=course_data["order_index"],
             )
             db.add(course)
             db.flush()
-            for l_idx, lesson_data in enumerate(c["lessons"]):
+            for lesson_index, lesson_data in enumerate(course_data["lessons"]):
                 lesson = models.Lesson(
                     course_id=course.id,
                     title=lesson_data["title"],
                     title_native=lesson_data.get("title_native", ""),
                     description=lesson_data.get("description", ""),
                     skill=lesson_data.get("skill", "mixed"),
-                    order_index=l_idx,
+                    order_index=lesson_index,
                     xp_reward=lesson_data.get("xp_reward", 50),
                     estimated_minutes=lesson_data.get("estimated_minutes", 8),
                 )
                 db.add(lesson)
                 db.flush()
-                for i_idx, item in enumerate(lesson_data["items"]):
+                for item_index, item in enumerate(lesson_data["items"]):
                     db.add(models.ContentItem(
                         lesson_id=lesson.id,
                         kind=item["kind"],
-                        order_index=i_idx,
+                        order_index=item_index,
                         prompt=item["prompt"],
                         answer=item["answer"],
                         explanation=item.get("explanation", ""),
@@ -463,68 +476,121 @@ def _seed(db):
                     ))
     db.flush()
 
-    # Achievements
-    for a in ACHIEVEMENTS:
-        db.add(models.Achievement(**a))
 
-    # Demo users
+def _seed_achievements(db) -> None:
+    existing = {
+        achievement.code: achievement
+        for achievement in db.execute(select(models.Achievement)).scalars().all()
+    }
+    for data in ACHIEVEMENTS:
+        current = existing.get(data["code"])
+        if current is None:
+            db.add(models.Achievement(**data))
+            continue
+        # Keep definitions in sync when wording or targets change.
+        current.title = data["title"]
+        current.description = data["description"]
+        current.icon = data["icon"]
+        current.tier = data["tier"]
+        current.xp_reward = data["xp_reward"]
+        current.criteria = data["criteria"]
+    db.flush()
+
+
+def _seed_demo(db) -> None:
+    if db.execute(select(func.count()).select_from(models.User).where(models.User.is_demo.is_(True))).scalar_one():
+        return
+
+    lang_by_code = {
+        lang.code: lang for lang in db.execute(select(models.Language)).scalars().all()
+    }
+    if "ja" not in lang_by_code:
+        return
+
     user_by_name: dict[str, models.User] = {}
-    for u in DEMO_USERS:
+    for data in DEMO_USERS:
         user = models.User(
-            email=u["email"],
-            username=u["username"],
-            password_hash=hash_password(u["password"]),
-            display_name=u["display_name"],
-            avatar=u["avatar"],
-            native_language=u["native_language"],
-            bio=u.get("bio", ""),
-            xp=u["xp"],
-            streak=u["streak"],
+            email=data["email"],
+            username=data["username"],
+            password_hash=hash_password(data["password"]),
+            display_name=data["display_name"],
+            avatar=data["avatar"],
+            native_language=data["native_language"],
+            bio=data.get("bio", ""),
+            xp=data["xp"],
+            streak=data["streak"],
+            best_streak=data["streak"],
             last_active=datetime.utcnow().date(),
             is_demo=True,
         )
         db.add(user)
-        user_by_name[u["username"]] = user
+        user_by_name[data["username"]] = user
     db.flush()
 
     ja = lang_by_code["ja"]
-    zh = lang_by_code["zh"]
-    for username in ("learner", "sofia", "minho", "hiro", "amelie"):
+    zh = lang_by_code.get("zh")
+    for username in user_by_name:
         db.add(models.Enrollment(user_id=user_by_name[username].id, language_id=ja.id, current_level="A1", target_level="B1"))
-    db.add(models.Enrollment(user_id=user_by_name["amelie"].id, language_id=zh.id, current_level="A1", target_level="A2"))
+    if zh is not None and "amelie" in user_by_name:
+        db.add(models.Enrollment(user_id=user_by_name["amelie"].id, language_id=zh.id, current_level="A1", target_level="A2"))
     db.flush()
 
-    # Give the demo 'learner' account some completed progress so dashboards look alive.
+    # Give the demo 'learner' account completed progress so dashboards look alive.
     demo = user_by_name["learner"]
-    a1 = db.execute(select(models.Course).where(models.Course.code == "ja-a1")).scalar_one()
+    a1 = db.execute(select(models.Course).where(models.Course.code == "ja-a1")).scalar_one_or_none()
+    if a1 is None:
+        return
     ordered_lessons = db.execute(
         select(models.Lesson).where(models.Lesson.course_id == a1.id).order_by(models.Lesson.order_index)
     ).scalars().all()
     now = datetime.utcnow()
-    for idx, lesson in enumerate(ordered_lessons[:3]):
-        prog = models.LessonProgress(
+
+    for index, lesson in enumerate(ordered_lessons[:3]):
+        when = now - timedelta(days=3 - index)
+        db.add(models.LessonProgress(
             user_id=demo.id, lesson_id=lesson.id, status="completed",
-            score=90 if idx < 2 else 100, attempts=len(lesson.items),
-            completed_at=now - timedelta(days=3 - idx),
-        )
-        db.add(prog)
-        # A handful of correct attempts to populate skills + weekly XP.
+            score=90 if index < 2 else 100, attempts=len(lesson.items),
+            completed_at=when,
+        ))
         for item in lesson.items:
             db.add(models.Attempt(
                 user_id=demo.id, item_id=item.id, lesson_id=lesson.id, kind=item.kind,
                 correct=True, score=item.points, user_answer=item.answer,
-                created_at=now - timedelta(days=3 - idx, hours=idx),
+                created_at=when - timedelta(hours=index),
             ))
+            db.add(models.XpEvent(
+                user_id=demo.id, amount=item.points, source="attempt", ref_id=item.id,
+                created_at=when - timedelta(hours=index),
+            ))
+            db.add(models.ReviewCard(
+                user_id=demo.id, item_id=item.id, ease=2.5, interval_days=1, reps=2,
+                due_on=(when - timedelta(hours=index)).date(), last_reviewed_at=when - timedelta(hours=index),
+                last_result=True, mastered_at=when - timedelta(hours=index),
+            ))
+        db.add(models.XpEvent(
+            user_id=demo.id, amount=45, source="lesson", ref_id=lesson.id, created_at=when,
+        ))
+
     # One wrong grammar attempt to make recommendations interesting.
-    if ordered_lessons and ordered_lessons[3].items:
-        g = next((i for i in ordered_lessons[3].items if i.kind == "grammar"), ordered_lessons[3].items[0])
+    if len(ordered_lessons) > 3 and ordered_lessons[3].items:
+        grammar_item = next(
+            (item for item in ordered_lessons[3].items if item.kind == "grammar"),
+            ordered_lessons[3].items[0],
+        )
         db.add(models.Attempt(
-            user_id=demo.id, item_id=g.id, lesson_id=ordered_lessons[3].id, kind="grammar",
+            user_id=demo.id, item_id=grammar_item.id, lesson_id=ordered_lessons[3].id, kind="grammar",
             correct=False, score=0, user_answer="wrong", created_at=now - timedelta(hours=2),
         ))
     db.flush()
 
-    # Community posts + a like.
+    # Badges the demo account has already earned (granted without XP so the
+    # curated demo XP total stays put).
+    metrics = services.compute_metrics(db, demo)
+    for achievement in db.execute(select(models.Achievement)).scalars().all():
+        criteria = achievement.criteria or {}
+        if metrics.get(criteria.get("metric"), 0) >= criteria.get("target", 0):
+            db.add(models.UserAchievement(user_id=demo.id, achievement_id=achievement.id))
+
     created_posts = []
     for username, content, tag, lang_code in DEMO_POSTS:
         post = models.Post(

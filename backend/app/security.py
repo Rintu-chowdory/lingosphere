@@ -1,51 +1,107 @@
+"""Password hashing and JWT helpers.
+
+Passwords use PBKDF2-HMAC-SHA256 with a per-password salt. The iteration count
+is stored inside the hash, so old hashes keep working and are transparently
+upgraded on the next successful login (see :func:`needs_rehash`).
+"""
+from __future__ import annotations
+
 import base64
 import hashlib
 import hmac
 import os
-from datetime import datetime, timedelta, timezone
+import secrets
+from datetime import UTC, datetime, timedelta
 
 import jwt
 
-from .config import ACCESS_TOKEN_EXPIRE_MINUTES, ALGORITHM, SECRET_KEY
+from .config import get_settings
 
-_PBKDF2_ITERATIONS = 120_000
+SCHEME = "pbkdf2_sha256"
+ISSUER = "lingosphere"
 
 
-def hash_password(password: str) -> str:
-    """Hash a password using PBKDF2-HMAC-SHA256 with a random salt."""
+def _iterations() -> int:
+    return get_settings().pbkdf2_iterations
+
+
+def hash_password(password: str, *, iterations: int | None = None) -> str:
+    """Hash a password using PBKDF2-HMAC-SHA256 with a random 16-byte salt."""
+    rounds = iterations or _iterations()
     salt = os.urandom(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PBKDF2_ITERATIONS)
-    return "pbkdf2_sha256${}${}${}".format(
-        _PBKDF2_ITERATIONS,
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, rounds)
+    return "{}${}${}${}".format(
+        SCHEME,
+        rounds,
         base64.b64encode(salt).decode("ascii"),
         base64.b64encode(dk).decode("ascii"),
     )
 
 
-def verify_password(password: str, stored: str) -> bool:
+def _parse(stored: str) -> tuple[str, int, bytes, bytes] | None:
     try:
-        algo, iterations, salt_b64, hash_b64 = stored.split("$")
-        if algo != "pbkdf2_sha256":
-            return False
-        salt = base64.b64decode(salt_b64)
-        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, int(iterations))
-        return hmac.compare_digest(dk, base64.b64decode(hash_b64))
+        scheme, rounds, salt_b64, hash_b64 = stored.split("$")
+        return scheme, int(rounds), base64.b64decode(salt_b64), base64.b64decode(hash_b64)
     except (ValueError, TypeError):
+        return None
+
+
+def verify_password(password: str, stored: str) -> bool:
+    parsed = _parse(stored)
+    if not parsed:
         return False
+    scheme, rounds, salt, expected = parsed
+    if scheme != SCHEME:
+        return False
+    candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, rounds)
+    return hmac.compare_digest(candidate, expected)
 
 
-def create_access_token(subject: str) -> str:
-    now = datetime.now(timezone.utc)
+def needs_rehash(stored: str) -> bool:
+    """True when a stored hash uses weaker settings than the current policy."""
+    parsed = _parse(stored)
+    if not parsed:
+        return True
+    scheme, rounds, _salt, _hash = parsed
+    return scheme != SCHEME or rounds < _iterations()
+
+
+def password_problem(password: str) -> str | None:
+    """Return a human-readable problem with the password, or None if it is fine."""
+    minimum = get_settings().password_min_length
+    if len(password) < minimum:
+        return f"Password must be at least {minimum} characters."
+    if len(password) > 128:
+        return "Password must be at most 128 characters."
+    if password.lower() == password and password.upper() == password:
+        # No letters at all: numbers/symbols only is almost always a typo.
+        return "Password must contain at least one letter."
+    return None
+
+
+def create_access_token(subject: str | int) -> str:
+    settings = get_settings()
+    now = datetime.now(UTC)
     payload = {
         "sub": str(subject),
         "iat": now,
-        "exp": now + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
+        "nbf": now,
+        "exp": now + timedelta(minutes=settings.access_token_ttl_minutes),
+        "iss": ISSUER,
+        "jti": secrets.token_hex(8),
     }
-    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+    return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
 
 
 def decode_token(token: str) -> dict | None:
+    settings = get_settings()
     try:
-        return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        return jwt.decode(
+            token,
+            settings.secret_key,
+            algorithms=[settings.algorithm],
+            issuer=ISSUER,
+            options={"require": ["exp", "sub", "iat"]},
+        )
     except jwt.PyJWTError:
         return None

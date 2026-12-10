@@ -1,141 +1,170 @@
 # LingoSphere
 
-An immersive, multi-language learning platform — leveled courses, interactive practice modules,
-progress tracking, personalized recommendations, and a gamified community.
+An immersive, self-hosted language-learning platform: leveled courses in seven languages,
+vocabulary, grammar, listening and shadowing modules, spaced-repetition review, XP and
+streaks, achievements and a small community feed.
 
-Supports **English, Japanese, Korean, Chinese, Spanish, French, and German** out of the box,
-with CEFR-style leveling (Japanese mapped to JLPT N5–N3, Chinese to HSK, Korean to TOPIK).
+One FastAPI service serves both the JSON API and the built React single-page app, so the
+whole product runs from a single container with a SQLite file.
 
-## Features
+---
 
-| # | Capability | Where |
-|---|------------|-------|
-| 1 | **Leveled course system** | `Courses` page — browse by language, CEFR/JLPT/HSK/TOPIK levels |
-| 2 | **Interactive modules** | `Lesson` player: vocabulary flashcards, grammar quizzes, oral shadowing, listening |
-| 3 | **Progress tracking** | `Progress` page: XP, streaks, accuracy, per-skill breakdown, weekly chart |
-| 4 | **Registration & login** | JWT auth with PBKDF2-hashed passwords |
-| 5 | **Personalized path** | Dashboard prioritizes the learner's weakest skill from real attempt history |
-| 6 | **Community & achievements** | Feed with likes/comments + 14 auto-awarded achievements, leaderboard |
+## What's new in 2.0
 
-The four interactive module types:
-- **Vocabulary** — spaced flashcards with text-to-speech pronunciation
-- **Grammar** — multiple-choice exercises with explanations
-- **Oral shadowing** — browser speech recognition with similarity scoring + normal/slow playback
-- **Listening** — synthesized audio with comprehension checks
+**Server-authoritative learning**
+- Answer keys are no longer shipped to the browser. Grammar and listening items arrive with
+  `correct_index`, `answer`, `explanation` and transcripts stripped; the API grades the
+  attempt and only then reveals the answer, explanation and transcript.
+- XP can no longer be farmed: full points are granted once per item, mastered items give a
+  small practice credit, and replaying a completed lesson pays a small bonus instead of the
+  full reward.
+- Every XP grant is written to an `xp_events` ledger, so today's goal and the weekly chart
+  are exact rather than reconstructed from attempts.
 
-## Tech stack
+**Spaced repetition**
+- New `review_cards` table with an SM-2-style scheduler (ease, interval, lapses, mastery).
+- New Review page and `GET /api/learning/review`, with a due badge in the navigation and a
+  due-count callout on the dashboard.
 
-- **Backend** — FastAPI, SQLAlchemy, SQLite, PyJWT (Python)
-- **Frontend** — React 18, React Router, Vite
-- **Serving** — the FastAPI app serves the built SPA and the JSON API from a single origin
+**Hardening**
+- PBKDF2-SHA256 at 600k iterations with transparent rehash of older hashes on login.
+- Per-IP sliding-window rate limits on login/register and on community writes.
+- Config validation: production refuses to boot with a default or short `LINGO_SECRET`.
+- SQLite foreign keys and WAL enabled; the SPA fallback is path-traversal safe.
+- Security headers, request IDs, structured logging, `/api/health` with a DB check.
+- Account deletion (`DELETE /api/auth/me`) with password confirmation.
+
+**Product and UI**
+- Dark mode with system-preference default and a persisted toggle.
+- Keyboard-first lessons: `1–4` to answer, `Enter` to check/continue, `Space` to reveal.
+- Pagination, editing and deletion in the community feed; optimistic likes.
+- Achievement progress bars, level progress ring, exact daily goal, best-streak tracking.
+- Accessible forms (labels, autocomplete, focus rings, `aria-pressed`), error boundary,
+  toast notifications, skeleton loaders, mobile bottom navigation.
+- React 19, React Router 7, Vite 8, Vitest 4, FastAPI 0.167, SQLAlchemy 2.1 (pinned).
+
+---
 
 ## Quick start
 
-The fastest path runs the backend, builds the frontend if needed, and serves everything on
-`http://localhost:8000`:
-
 ```bash
-./run.sh
+./run.sh            # install, build the SPA, serve on http://127.0.0.1:8000
+./run.sh --dev      # API on :8000 + Vite dev server on :5173
+./run.sh --test     # backend pytest, ruff, frontend vitest
+./run.sh --setup    # dependencies only
 ```
 
-Then open <http://localhost:8000> and sign in with the demo account:
-- **Email:** `demo@lingosphere.app`
-- **Password:** `demo1234`  (or click **Use demo account**)
+Or with `make`: `make run`, `make dev`, `make test`, `make verify`, `make clean`.
 
-### Manual setup
+Sign in with the seeded demo account: **demo@lingosphere.app** / **demo1234**
+(seeded only outside production, disable with `LINGO_SEED_DEMO=false`).
 
-```bash
-# Backend
-cd backend
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt email-validator
-.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
-
-# Frontend — build once (the backend serves frontend/dist)
-cd ../frontend
-npm install
-npm run build
-```
-
-For frontend development with hot reload (proxies `/api` to the backend):
-
-```bash
-cd frontend && npm run dev   # http://localhost:5173
-```
-
-The SQLite database is created and seeded automatically on first backend start — 7 languages,
-9 courses, 23 lessons and 93 activities are inserted idempotently.
-
-## Configuration
-
-Environment variables (see [.env.example](.env.example)):
-
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `LINGO_SECRET` | dev value | Secret used to sign JWTs — **set this in production** |
-| `LINGO_DB` | `backend/lingo.db` | Path to the SQLite database file |
-| `PORT` | `8000` | Port the server listens on |
-
-## Docker
-
-Build and run the whole stack (frontend build + backend) in one image:
+### Docker
 
 ```bash
 docker build -t lingosphere .
-docker run -p 8000:8000 -e LINGO_SECRET=change-me lingosphere
+docker run -p 8000:8000 -e LINGO_SECRET="$(python -c 'import secrets;print(secrets.token_urlsafe(48))')" \
+  -v lingo-data:/app/data lingosphere
 ```
 
-## Deploy
+`render.yaml` contains a ready Render blueprint (Docker runtime, 1 GB disk at `/app/data`,
+generated secret, health check on `/api/health`).
 
-A [render.yaml](render.yaml) blueprint is included for [Render](https://render.com):
+---
 
-1. Push this repo to GitHub.
-2. In Render: **New → Blueprint**, select the repo.
-3. Render builds the `Dockerfile` and exposes a public URL with a health check on `/api/health`.
+## Configuration
 
-> The free tier uses an ephemeral filesystem, so the SQLite data resets on each deploy/restart.
-> For persistent data, attach a Render disk at `/app/data` or switch to a managed PostgreSQL.
+All settings are environment variables; see `.env.example`.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `LINGO_SECRET` | dev-only default | JWT signing key, ≥ 32 chars in production |
+| `LINGO_ENV` | `development` | `development` / `test` / `production` |
+| `LINGO_DB` | `backend/lingo.db` | SQLite path (or `sqlite:///…` URL) |
+| `LINGO_CORS_ORIGINS` | same-origin | Comma-separated allowed browser origins |
+| `LINGO_SEED_DEMO` | on outside production | Seed demo learner and community |
+| `LINGO_TOKEN_TTL_MINUTES` | `43200` | Access token lifetime |
+| `LINGO_AUTH_RATE_LIMIT` / `_WINDOW` | `10` / `300s` | Login + register throttle |
+| `LINGO_WRITE_RATE_LIMIT` / `_WINDOW` | `60` / `60s` | Community write throttle |
+| `LINGO_PBKDF2_ITERATIONS` | `600000` | Password hashing work factor |
+
+---
+
+## How the learning engine works
+
+- **Grading** (`backend/app/services.py: grade_attempt`): grammar and listening compare the
+  submitted `choice_index` with the stored key; text answers are normalised and checked
+  against `answer` plus an optional `accepted` list; vocabulary and shadowing are
+  self-assessed by design.
+- **XP**: first correct answer on an item pays full points, later correct answers pay a
+  practice credit (20%), wrong answers pay nothing. Finishing a lesson pays
+  `reward × score + streak bonus` the first time and a small practice bonus afterwards.
+- **Spaced repetition**: a card is created on the first attempt. Correct answers grow the
+  interval (`1 → 3 → interval × ease`), wrong answers reset it to one day and lower the
+  ease (floor 1.3). Two correct reviews mark the item mastered.
+- **Streaks**: one activity per UTC day keeps the streak; a missed day resets it while
+  `best_streak` is preserved.
+
+---
+
+## API
+
+Interactive docs: `/api/docs` (OpenAPI at `/api/openapi.json`).
+
+| Area | Endpoints |
+| --- | --- |
+| Auth | `POST /api/auth/register`, `POST /api/auth/login`, `GET/PATCH/DELETE /api/auth/me` |
+| Catalog | `GET /api/languages`, `GET /api/courses` (`language`, `level`, `skill`, `q`), `GET /api/courses/{id}`, `GET /api/lessons/{id}` |
+| Enrollment | `GET/POST /api/enrollments`, `PATCH/DELETE /api/enrollments/{id}` |
+| Learning | `POST /api/learning/attempt`, `POST /api/learning/lessons/{id}/complete`, `GET /api/learning/review` |
+| Progress | `GET /api/progress/dashboard`, `GET /api/progress/courses`, `GET /api/recommendations` |
+| Community | `GET/POST /api/community/posts`, `PATCH/DELETE /api/community/posts/{id}`, `POST …/like`, `POST …/comments`, `GET /api/community/leaderboard`, `GET /api/community/achievements` |
+| Ops | `GET /api/health` |
+
+---
+
+## Testing
+
+```bash
+backend/.venv/bin/python -m pytest     # 101 backend tests
+backend/.venv/bin/ruff check backend   # lint
+cd frontend && npm test                # 22 frontend tests (Vitest + Testing Library)
+cd frontend && npm run build           # production build
+```
+
+Backend tests run against a throwaway SQLite database seeded from scratch, and cover
+grading, anti-farming XP rules, the SRS scheduler, streaks, achievements, pagination,
+rate limiting, answer-key withholding and SPA path-traversal protection.
+
+---
 
 ## Project layout
 
 ```
-backend/
-  app/
-    main.py            # FastAPI app; serves API + built SPA
-    config.py          # env-driven settings
-    database.py        # SQLAlchemy engine/session
-    models.py          # ORM models
-    schemas.py         # Pydantic schemas
-    security.py        # password hashing + JWT
-    services.py        # XP / streaks / level / achievement logic
-    seed.py            # languages, courses, lessons, activities (idempotent)
-    routers/           # auth, catalog, learning, progress, recommendations, community
-frontend/
-  src/
-    pages/             # Dashboard, Courses, CourseDetail, Lesson, Progress, ...
-    components/        # Layout, UI primitives
-    api.js             # API client (attaches JWT)
-    speech.js          # text-to-speech + speech recognition helpers
-    store.jsx          # auth/session context
-Dockerfile             # multi-stage: build SPA, then serve via FastAPI
-render.yaml            # Render blueprint
-run.sh                 # one-command local start
+backend/app/
+  config.py        env-driven settings + production validation
+  security.py      PBKDF2 hashing, JWT issue/verify, password policy
+  ratelimit.py     sliding-window limiter (limits.py wires it to routes)
+  models.py        SQLAlchemy models incl. ReviewCard and XpEvent
+  services.py      XP, streaks, achievements, grading, SRS
+  viewutils.py     response shaping; withholds answer keys
+  routers/         auth, catalog, learning, progress, recommendations, community
+  seed.py          idempotent content + demo data seeding
+backend/tests/     pytest suite
+frontend/src/
+  api.js           typed-ish API client with structured errors
+  components/      layout, UI primitives, lesson modules, toasts, error boundary
+  pages/           dashboard, courses, lesson, review, progress, achievements, community, profile
+dashboard/         standalone "Control Tower" static page for repo/service status
 ```
 
-## API overview
+---
 
-All routes are under `/api`. Highlights:
+## Notes and limitations
 
-- `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`
-- `GET /api/catalog/languages`, `GET /api/catalog/courses`, `GET /api/catalog/courses/{id}`
-- `GET /api/learning/lessons/{id}`, `POST /api/learning/attempts`, `POST /api/learning/lessons/{id}/complete`
-- `GET /api/progress/*` — summary, weekly XP, per-course completion
-- `GET /api/recommendations/*` — next lessons, weakest-skill focus
-- `GET/POST /api/community/*` — feed, posts, likes, comments
-- `GET /api/health` — health check
-
-## Notes & limitations
-
-- Content is demo material — richest for Japanese; other languages have working but lighter samples.
-- Audio uses the browser's built-in Web Speech API, so voice quality/scoring depends on the browser/OS.
-- Prototype-level hardening: single SQLite file, no email verification, no rate limiting.
+- SQLite is the only supported store. Sessions are signed JWTs, so horizontal scaling needs
+  a shared database and a shared `LINGO_SECRET`.
+- Rate limits are per process, in memory; behind multiple workers use a shared limiter.
+- Listening modules use the browser's speech synthesis for playback, so a client can read
+  the spoken text even though the transcript is withheld from the API.
+- No email verification or password reset yet; accounts are created with email + password.

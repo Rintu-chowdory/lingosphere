@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import models, schemas, viewutils
+from .. import models, schemas, services, viewutils
 from ..database import get_db
 from ..deps import get_current_user
 
@@ -62,29 +62,29 @@ def recommendations(db: Session = Depends(get_db), user: models.User = Depends(g
         prog_rows = db.execute(
             select(models.LessonProgress).where(
                 models.LessonProgress.user_id == user.id,
-                models.LessonProgress.lesson_id.in_([l.id for l in lessons]),
+                models.LessonProgress.lesson_id.in_([lesson.id for lesson in lessons]),
             )
         ).scalars().all()
         prog_map = {p.lesson_id: p for p in prog_rows}
         completed_in_course = any(p.status == "completed" for p in prog_rows)
         if len(prog_map) >= len(lessons) and completed_in_course and all(
-            prog_map.get(l.id) and prog_map[l.id].status == "completed" for l in lessons
+            prog_map.get(lesson.id) and prog_map[lesson.id].status == "completed" for lesson in lessons
         ):
             continue  # course fully done
 
         candidate = None
         reason = "Recommended for your level"
         priority = 50
-        for l in lessons:
-            p = prog_map.get(l.id)
+        for lesson in lessons:
+            p = prog_map.get(lesson.id)
             if p and p.status == "in_progress":
-                candidate, reason, priority = l, "Continue where you left off", 100
+                candidate, reason, priority = lesson, "Continue where you left off", 100
                 break
         if candidate is None:
-            for l in lessons:
-                p = prog_map.get(l.id)
+            for lesson in lessons:
+                p = prog_map.get(lesson.id)
                 if not p or p.status != "completed":
-                    candidate = l
+                    candidate = lesson
                     reason = "Keep your momentum going" if completed_in_course else "Start a new course"
                     priority = 80 if completed_in_course else 60
                     break
@@ -114,7 +114,13 @@ def recommendations(db: Session = Depends(get_db), user: models.User = Depends(g
         .order_by(models.Language.order_index)
     ).scalars().first()
 
-    if focus_skill:
+    review_due = services.review_stats(db, user.id)["due"]
+
+    if review_due:
+        noun = "activity" if review_due == 1 else "activities"
+        headline = f"{review_due} {noun} due for review"
+        message = "A few minutes of spaced repetition now locks in what you already learned."
+    elif focus_skill:
         headline = f"Focus on {SKILL_LABELS.get(focus_skill, focus_skill)}"
         message = (
             f"Your recent accuracy in {SKILL_LABELS.get(focus_skill, focus_skill)} is your weakest, "
@@ -133,4 +139,5 @@ def recommendations(db: Session = Depends(get_db), user: models.User = Depends(g
         message=message,
         recommended=recommended,
         suggested_language=schemas.LanguageOut.model_validate(suggested) if suggested else None,
+        review_due=review_due,
     )

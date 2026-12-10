@@ -6,9 +6,41 @@ from sqlalchemy.orm import Session
 
 from . import models, schemas
 
+#: Kinds the server grades. Their answer key is withheld until the attempt is
+#: submitted, so the correct option is never sent to the browser up front.
+SERVER_GRADED_KINDS = {"grammar", "listening"}
+
+#: Payload fields that would give away the answer before it is answered.
+WITHHELD_PAYLOAD_KEYS = {
+    "grammar": ("correct_index", "note"),
+    "listening": ("correct_index", "transcript", "reading", "translation"),
+}
+
+
+def content_item_out(item: models.ContentItem) -> schemas.ContentItemOut:
+    """Serialise an activity for the learner, hiding the answer key if needed."""
+    payload = dict(item.payload or {})
+    answer = item.answer or ""
+    explanation = item.explanation or ""
+    if item.kind in SERVER_GRADED_KINDS:
+        for key in WITHHELD_PAYLOAD_KEYS.get(item.kind, ()):
+            payload.pop(key, None)
+        answer = ""
+        explanation = ""
+    return schemas.ContentItemOut(
+        id=item.id,
+        kind=item.kind,
+        order_index=item.order_index,
+        prompt=item.prompt,
+        answer=answer,
+        explanation=explanation,
+        payload=payload,
+        points=item.points,
+    )
+
 
 def course_to_summary(db: Session, course: models.Course, user: models.User | None) -> schemas.CourseSummary:
-    lesson_ids = [l.id for l in course.lessons]
+    lesson_ids = [lesson.id for lesson in course.lessons]
     lesson_count = len(lesson_ids)
     completed = 0
     if user and lesson_ids:
@@ -38,6 +70,7 @@ def course_to_summary(db: Session, course: models.Course, user: models.User | No
         lesson_count=lesson_count,
         completed_lessons=completed,
         progress_percent=percent,
+        skills=sorted({lesson.skill for lesson in course.lessons if lesson.skill}),
     )
 
 

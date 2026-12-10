@@ -1,7 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { useAuth } from "../store";
-import { EmptyState, Spinner } from "../components/ui";
+import { EmptyState, Skeleton } from "../components/ui";
+import { useToast } from "../components/Toast";
+import { timeAgo } from "../lib/format";
+
+const PAGE_SIZE = 10;
 
 const TAGS = [
   { key: "all", label: "All", icon: "🌐" },
@@ -11,60 +15,131 @@ const TAGS = [
   { key: "general", label: "General", icon: "💬" },
 ];
 
-function timeAgo(iso) {
-  const then = new Date(iso).getTime();
-  const diff = Math.max(0, Date.now() - then) / 1000;
-  if (diff < 60) return "just now";
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-  return `${Math.floor(diff / 86400)}d ago`;
-}
-
 export default function Community() {
   const { user } = useAuth();
+  const toast = useToast();
   const [posts, setPosts] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const [leaders, setLeaders] = useState([]);
   const [languages, setLanguages] = useState([]);
   const [tab, setTab] = useState("all");
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [content, setContent] = useState("");
   const [tag, setTag] = useState("general");
   const [langCode, setLangCode] = useState("");
   const [posting, setPosting] = useState(false);
 
+  const loadFeed = useCallback(
+    async (nextTab = tab, offset = 0) => {
+      const page = await api.posts({ limit: PAGE_SIZE, offset, tag: nextTab === "all" ? undefined : nextTab });
+      setTotal(page.total);
+      setHasMore(page.has_more);
+      setPosts((current) => (offset === 0 ? page.items : [...current, ...page.items]));
+    },
+    [tab]
+  );
+
   useEffect(() => {
-    Promise.all([api.posts(), api.leaderboard(), api.languages()])
-      .then(([p, l, langs]) => { setPosts(p); setLeaders(l); setLanguages(langs); })
-      .finally(() => setLoading(false));
-  }, []);
+    let active = true;
+    setLoading(true);
+    Promise.all([loadFeed(tab, 0), api.leaderboard(), api.languages()])
+      .then(([, leaderboard, langs]) => {
+        if (!active) return;
+        setLeaders(leaderboard);
+        setLanguages(langs);
+      })
+      .catch((error) => toast.push(error.message, "error"))
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [tab, loadFeed, toast]);
 
-  const visible = useMemo(() => (tab === "all" ? posts : posts.filter((p) => p.tag === tab)), [posts, tab]);
-
-  async function submitPost(e) {
-    e.preventDefault();
-    if (!content.trim()) return;
+  async function submitPost(event) {
+    event.preventDefault();
+    const trimmed = content.trim();
+    if (!trimmed) return;
     setPosting(true);
     try {
-      const p = await api.createPost({ content: content.trim(), tag, language_code: langCode });
-      setPosts((cur) => [p, ...cur]);
+      const post = await api.createPost({ content: trimmed, tag, language_code: langCode });
+      setPosts((current) => [post, ...current]);
+      setTotal((value) => value + 1);
       setContent("");
+      toast.push("Posted!", "success", 1800);
+    } catch (error) {
+      toast.push(error.message, "error");
     } finally {
       setPosting(false);
     }
   }
 
+  async function loadMore() {
+    setLoadingMore(true);
+    try {
+      await loadFeed(tab, posts.length);
+    } catch (error) {
+      toast.push(error.message, "error");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
   async function toggleLike(post) {
-    const res = await api.likePost(post.id);
-    setPosts((cur) => cur.map((p) => (p.id === post.id ? { ...p, likes: res.likes, liked_by_me: res.liked_by_me } : p)));
+    const optimistic = !post.liked_by_me;
+    setPosts((current) =>
+      current.map((item) =>
+        item.id === post.id
+          ? { ...item, liked_by_me: optimistic, likes: Math.max(0, item.likes + (optimistic ? 1 : -1)) }
+          : item
+      )
+    );
+    try {
+      const result = await api.likePost(post.id);
+      setPosts((current) =>
+        current.map((item) => (item.id === post.id ? { ...item, likes: result.likes, liked_by_me: result.liked_by_me } : item))
+      );
+    } catch (error) {
+      setPosts((current) => current.map((item) => (item.id === post.id ? post : item)));
+      toast.push(error.message, "error");
+    }
   }
 
-  async function comment(post, text) {
+  async function addComment(post, text) {
     if (!text.trim()) return;
-    const c = await api.addComment(post.id, text.trim());
-    setPosts((cur) => cur.map((p) => (p.id === post.id ? { ...p, comments: [...p.comments, c] } : p)));
+    try {
+      const comment = await api.addComment(post.id, text.trim());
+      setPosts((current) =>
+        current.map((item) => (item.id === post.id ? { ...item, comments: [...item.comments, comment] } : item))
+      );
+    } catch (error) {
+      toast.push(error.message, "error");
+    }
   }
 
-  if (loading) return <Spinner label="Loading community…" />;
+  async function removePost(post) {
+    if (!window.confirm("Delete this post?")) return;
+    try {
+      await api.deletePost(post.id);
+      setPosts((current) => current.filter((item) => item.id !== post.id));
+      setTotal((value) => Math.max(0, value - 1));
+      toast.push("Post deleted", "success", 1800);
+    } catch (error) {
+      toast.push(error.message, "error");
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="page">
+        <div className="panel"><Skeleton lines={3} height={16} /></div>
+        <div className="panel"><Skeleton lines={4} /></div>
+      </div>
+    );
+  }
 
   return (
     <div className="page">
@@ -83,41 +158,67 @@ export default function Community() {
               <textarea
                 placeholder="Share an update, a tip, or a question…"
                 value={content}
-                onChange={(e) => setContent(e.target.value)}
+                onChange={(event) => setContent(event.target.value)}
                 rows={2}
                 maxLength={1000}
+                aria-label="Post content"
               />
             </div>
-            <div className="row between" style={{ marginTop: 10 }}>
+            <div className="row between wrap" style={{ marginTop: 10 }}>
               <div className="row gap8">
-                <select value={tag} onChange={(e) => setTag(e.target.value)} className="mini-select">
+                <select value={tag} onChange={(event) => setTag(event.target.value)} className="mini-select" aria-label="Post tag">
                   <option value="general">💬 General</option>
                   <option value="milestone">🎉 Milestone</option>
                   <option value="tips">💡 Tip</option>
                   <option value="question">❓ Question</option>
                 </select>
-                <select value={langCode} onChange={(e) => setLangCode(e.target.value)} className="mini-select">
+                <select value={langCode} onChange={(event) => setLangCode(event.target.value)} className="mini-select" aria-label="Language">
                   <option value="">🌐 Language</option>
-                  {languages.map((l) => <option key={l.code} value={l.code}>{l.flag} {l.name}</option>)}
+                  {languages.map((language) => (
+                    <option key={language.code} value={language.code}>{language.flag} {language.name}</option>
+                  ))}
                 </select>
               </div>
-              <button className="primary-btn" type="submit" disabled={posting || !content.trim()}>{posting ? "Posting…" : "Post"}</button>
+              <div className="row gap10">
+                <span className="muted small">{content.length}/1000</span>
+                <button className="primary-btn" type="submit" disabled={posting || !content.trim()}>
+                  {posting ? "Posting…" : "Post"}
+                </button>
+              </div>
             </div>
           </form>
 
           <div className="tag-tabs">
-            {TAGS.map((t) => (
-              <button key={t.key} className={`tag-tab${tab === t.key ? " active" : ""}`} onClick={() => setTab(t.key)}>
-                {t.icon} {t.label}
+            {TAGS.map((option) => (
+              <button
+                key={option.key}
+                className={`tag-tab${tab === option.key ? " active" : ""}`}
+                onClick={() => setTab(option.key)}
+              >
+                {option.icon} {option.label}
               </button>
             ))}
           </div>
 
-          {visible.length ? (
+          {posts.length ? (
             <div className="feed">
-              {visible.map((p) => (
-                <PostCard key={p.id} post={p} me={user} onLike={toggleLike} onComment={comment} />
+              {posts.map((post) => (
+                <PostCard
+                  key={post.id}
+                  post={post}
+                  me={user}
+                  onLike={toggleLike}
+                  onComment={addComment}
+                  onDelete={removePost}
+                />
               ))}
+              {hasMore ? (
+                <button className="ghost-btn full" onClick={loadMore} disabled={loadingMore}>
+                  {loadingMore ? "Loading…" : `Load more (${total - posts.length} left)`}
+                </button>
+              ) : (
+                <p className="muted small center">That's everything · {total} posts</p>
+              )}
             </div>
           ) : <EmptyState icon="🫥" title="No posts here yet" hint="Be the first to share something!" />}
         </section>
@@ -126,12 +227,12 @@ export default function Community() {
           <div className="panel">
             <h2>🏆 Leaderboard</h2>
             <ul className="leaderboard">
-              {leaders.map((e) => (
-                <li key={e.rank} className={e.is_me ? "me" : ""}>
-                  <span className={`rank r${e.rank <= 3 ? e.rank : ""}`}>{e.rank}</span>
-                  <span className="lb-avatar">{e.user.avatar}</span>
-                  <span className="lb-name">{e.user.display_name || e.user.username}{e.is_me ? " (you)" : ""}</span>
-                  <span className="lb-xp">⭐ {e.xp}</span>
+              {leaders.map((entry) => (
+                <li key={entry.rank} className={entry.is_me ? "me" : ""}>
+                  <span className={`rank r${entry.rank <= 3 ? entry.rank : ""}`}>{entry.rank}</span>
+                  <span className="lb-avatar">{entry.user.avatar}</span>
+                  <span className="lb-name">{entry.user.display_name || entry.user.username}{entry.is_me ? " (you)" : ""}</span>
+                  <span className="lb-xp">⭐ {entry.xp}</span>
                 </li>
               ))}
             </ul>
@@ -140,12 +241,12 @@ export default function Community() {
             <h2>🔥 Streak club</h2>
             <p className="muted small">Learners with the longest active streaks this week.</p>
             <ul className="leaderboard">
-              {[...leaders].sort((a, b) => b.streak - a.streak).slice(0, 5).map((e, i) => (
-                <li key={e.rank}>
-                  <span className="rank">{i + 1}</span>
-                  <span className="lb-avatar">{e.user.avatar}</span>
-                  <span className="lb-name">{e.user.username}</span>
-                  <span className="lb-xp">🔥 {e.streak}d</span>
+              {[...leaders].sort((a, b) => b.streak - a.streak).slice(0, 5).map((entry, index) => (
+                <li key={entry.rank}>
+                  <span className="rank">{index + 1}</span>
+                  <span className="lb-avatar">{entry.user.avatar}</span>
+                  <span className="lb-name">{entry.user.username}</span>
+                  <span className="lb-xp">🔥 {entry.streak}d</span>
                 </li>
               ))}
             </ul>
@@ -156,13 +257,13 @@ export default function Community() {
   );
 }
 
-function PostCard({ post, me, onLike, onComment }) {
+function PostCard({ post, me, onLike, onComment, onDelete }) {
   const [showComment, setShowComment] = useState(false);
   const [text, setText] = useState("");
   const tagIcon = { milestone: "🎉", tips: "💡", question: "❓", general: "💬" }[post.tag] || "💬";
 
-  async function send(e) {
-    e.preventDefault();
+  async function send(event) {
+    event.preventDefault();
     await onComment(post, text);
     setText("");
   }
@@ -176,28 +277,39 @@ function PostCard({ post, me, onLike, onComment }) {
           <div className="muted small">@{post.author.username} · {timeAgo(post.created_at)}</div>
         </div>
         <span className="pill">{tagIcon} {post.tag}</span>
+        {post.mine ? (
+          <button className="icon-btn" onClick={() => onDelete(post)} title="Delete post" aria-label="Delete post">🗑</button>
+        ) : null}
       </div>
       <p className="post-content">{post.content}</p>
       <div className="post-actions">
-        <button className={`act${post.liked_by_me ? " liked" : ""}`} onClick={() => onLike(post)}>
+        <button className={`act${post.liked_by_me ? " liked" : ""}`} onClick={() => onLike(post)} aria-pressed={post.liked_by_me}>
           {post.liked_by_me ? "❤️" : "🤍"} {post.likes}
         </button>
-        <button className="act" onClick={() => setShowComment((s) => !s)}>💬 {post.comments.length} comment{post.comments.length === 1 ? "" : "s"}</button>
+        <button className="act" onClick={() => setShowComment((value) => !value)}>
+          💬 {post.comments.length} comment{post.comments.length === 1 ? "" : "s"}
+        </button>
       </div>
       {(showComment || post.comments.length > 0) && (
         <div className="comments">
-          {post.comments.map((c) => (
-            <div key={c.id} className="comment">
-              <span className="lb-avatar small">{c.author.avatar}</span>
+          {post.comments.map((comment) => (
+            <div key={comment.id} className="comment">
+              <span className="lb-avatar small">{comment.author.avatar}</span>
               <div>
-                <strong className="small">{c.author.display_name || c.author.username}</strong>
-                <p className="small" style={{ margin: 0 }}>{c.content}</p>
+                <strong className="small">{comment.author.display_name || comment.author.username}</strong>
+                <p className="small" style={{ margin: 0 }}>{comment.content}</p>
               </div>
             </div>
           ))}
           <form className="comment-form" onSubmit={send}>
             <span className="lb-avatar small">{me?.avatar}</span>
-            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Write a comment…" maxLength={500} />
+            <input
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              placeholder="Write a comment…"
+              maxLength={500}
+              aria-label="Comment"
+            />
             <button className="ghost-btn small" type="submit" disabled={!text.trim()}>Send</button>
           </form>
         </div>
